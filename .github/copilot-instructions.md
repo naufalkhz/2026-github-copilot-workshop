@@ -59,5 +59,38 @@ Reference plan: `docs/plan.md`.
 ## Optional Extension
 - Bookmark feature (PR|PO|GR) is an optional post-backlog exercise and should be driven via GitHub Issue creation workflow.
 
+## Implementation Quality Checklist
+Before marking a feature complete, verify:
+
+### Code Quality
+- [ ] Function and variable names are explicit and self-documenting
+- [ ] No console.logs or debug code left in committed files
+- [ ] Request validation is present and clear error responses returned
+- [ ] Business logic is isolated in service functions, routes remain thin
+- [ ] File line count kept under 200–250 lines for readability
+
+### Testing Discipline
+- [ ] Unit tests added for new service functions (Jest, focus on edge cases)
+- [ ] PO validations tested: over-allocation rules, status transitions
+- [ ] E2E tests cover happy path and key error cases (Playwright)
+- [ ] All tests pass locally before commit
+
+### Documentation & Communication
+- [ ] Inline comments explain non-obvious business logic (PO allocation rules, status flow)
+- [ ] API endpoint behavior documented in comment (request/response shape, validation rules)
+- [ ] Database schema changes noted if applicable
+- [ ] Commit messages are clear and reference relevant business context
+
+### API & UI Contract
+- [ ] Endpoint behavior matches `docs/plan.md` specification
+- [ ] HTTP status codes are semantically correct (400 validation, 404 not found, 409 conflict)
+- [ ] UI follows baseline CSS patterns and variables, no hard-coded colors
+- [ ] UI components placed in logical page structure matching PR module
+
+### Baseline Integration
+- [ ] Changes do not break existing PR functionality
+- [ ] Reuse existing utility functions and patterns from baseline
+- [ ] No new dependencies added without documenting rationale
+
 ## Workshop-First Principle
 When there is a trade-off between production robustness and workshop clarity, choose workshop clarity.

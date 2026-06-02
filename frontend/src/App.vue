@@ -5,6 +5,7 @@
       <nav>
         <RouterLink to="/" :class="{ active: isDashboard }">Dashboard</RouterLink>
         <RouterLink to="/requisitions" :class="{ active: isRequisitions }">Purchase Requisitions</RouterLink>
+        <RouterLink to="/purchase-orders/new" class="btn-create-po">+ Create PO</RouterLink>
       </nav>
     </header>
 

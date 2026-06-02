@@ -439,7 +439,15 @@ describe('submitPurchaseOrder – status transition', () => {
 });
 
 describe('purchase-order-service list functions', () => {
-  test('listPurchaseOrders returns mapped header fields', async () => {
+  test('listPurchaseOrders returns empty array when no POs exist', async () => {
+    const db = { query: jest.fn(() => ({ rows: [] })) };
+
+    const result = await listPurchaseOrders(db);
+
+    expect(result).toEqual([]);
+  });
+
+  test('listPurchaseOrders returns mapped header fields for single PO', async () => {
     const db = {
       query: jest.fn(() => ({
         rows: [
@@ -467,6 +475,37 @@ describe('purchase-order-service list functions', () => {
         updatedAt: '2026-05-01T10:00:00.000Z',
       },
     ]);
+  });
+
+  test('listPurchaseOrders returns multiple POs ordered by created_at DESC', async () => {
+    const db = {
+      query: jest.fn(() => ({
+        rows: [
+          {
+            id: 'po-2',
+            po_number: 'PO-2026-0002',
+            status: 'SUBMITTED',
+            vendor_name: 'PT Besar',
+            created_at: '2026-05-02T10:00:00.000Z',
+            updated_at: '2026-05-02T10:00:00.000Z',
+          },
+          {
+            id: 'po-1',
+            po_number: 'PO-2026-0001',
+            status: 'DRAFT',
+            vendor_name: 'PT Maju',
+            created_at: '2026-05-01T10:00:00.000Z',
+            updated_at: '2026-05-01T10:00:00.000Z',
+          },
+        ],
+      })),
+    };
+
+    const result = await listPurchaseOrders(db);
+
+    expect(result).toHaveLength(2);
+    expect(result[0].poNumber).toBe('PO-2026-0002');
+    expect(result[1].poNumber).toBe('PO-2026-0001');
   });
 
   test('getOpenPoLines returns null when PO not found', async () => {
@@ -531,5 +570,41 @@ describe('purchase-order-service list functions', () => {
     expect(result.openLines).toHaveLength(1);
     expect(result.openLines[0].id).toBe('po-line-1');
     expect(result.openLines[0].qtyOpenForGr).toBe(6);
+  });
+
+  test('getOpenPoLines returns empty openLines when all lines fully received', async () => {
+    let call = 0;
+    const db = {
+      query: jest.fn(() => {
+        call += 1;
+        if (call === 1) {
+          return {
+            rows: [{ id: 'po-1', po_number: 'PO-2026-0001', status: 'SUBMITTED' }],
+            rowCount: 1,
+          };
+        }
+        return {
+          rows: [
+            {
+              id: 'po-line-1',
+              line_no: 1,
+              item_code: 'A',
+              item_name: 'Item A',
+              qty_ordered: 5,
+              qty_received: 5,
+              uom: 'PCS',
+              unit_price: 1000,
+              site_code: 'JKT',
+              required_date: null,
+            },
+          ],
+          rowCount: 1,
+        };
+      }),
+    };
+
+    const result = await getOpenPoLines(db, 'po-1');
+
+    expect(result.openLines).toHaveLength(0);
   });
 });
