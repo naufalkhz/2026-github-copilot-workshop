@@ -248,3 +248,44 @@ export async function approveRequisition(db, id) {
 
   return getRequisitionById(db, id);
 }
+
+// ── Get all open PR lines for PO allocation ──────────────
+
+export async function getOpenPrLinesForPoAllocation(db) {
+  const linesResult = await db.query(
+    `SELECT 
+       pl.id,
+       pl.pr_id,
+       pr.pr_number,
+       pl.line_no,
+       pl.item_code,
+       pl.item_name,
+       pl.qty_requested,
+       pl.qty_allocated,
+       pl.uom,
+       pl.est_unit_price,
+       pl.site_code,
+       pl.required_date
+     FROM pr_lines pl
+     JOIN purchase_requisitions pr ON pr.id = pl.pr_id
+     WHERE pr.status = 'APPROVED'
+       AND (pl.qty_requested - pl.qty_allocated) > 0
+     ORDER BY pr.created_at DESC, pl.line_no ASC`
+  );
+
+  // Map with prNumber included
+  return linesResult.rows.map((row) => ({
+    id: row.id,
+    prId: row.pr_id,
+    prNumber: row.pr_number,
+    lineNo: row.line_no,
+    itemCode: row.item_code,
+    itemName: row.item_name,
+    qtyRequested: Number(row.qty_requested),
+    qtyAllocated: Number(row.qty_allocated),
+    uom: row.uom,
+    estUnitPrice: Number(row.est_unit_price),
+    siteCode: row.site_code,
+    requiredDate: row.required_date,
+  }));
+}

@@ -3,6 +3,7 @@ import {
   createRequisition,
   getRequisitionById,
   getRequisitionOpenLines,
+  getOpenPrLinesForPoAllocation,
   listRequisitions,
   submitRequisition,
 } from '../services/requisition-service.js';
@@ -84,5 +85,10 @@ export default async function requisitionRoutes(fastify) {
     }
 
     return payload;
+  });
+
+  fastify.get('/api/open-pr-lines-for-po', async (request, reply) => {
+    const lines = await getOpenPrLinesForPoAllocation(fastify.db);
+    return { items: lines };
   });
 }

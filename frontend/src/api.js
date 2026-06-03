@@ -64,4 +64,5 @@ export const api = {
       method: 'POST',
     }),
   getPurchaseOrderOpenLines: (id) => apiFetch(`/api/purchase-orders/${id}/open-lines`),
+  getOpenPrLinesForPoAllocation: () => apiFetch('/api/open-pr-lines-for-po'),
 };

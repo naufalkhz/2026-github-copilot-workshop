@@ -1,59 +1,53 @@
 <template>
   <section>
-    <!-- Page header -->
+    <div class="topbar">
+      <span class="brand">anteraja</span>
+    </div>
+
     <div class="page-header">
       <div class="page-header-left">
         <RouterLink to="/purchase-orders" class="back-btn" title="Back to list">&#8592;</RouterLink>
         <div>
           <h2>Create Purchase Order</h2>
-          <p class="muted">Create PO from approved requisitions with line allocations</p>
+          <p class="muted">Pick approved PR lines and allocate order quantities</p>
         </div>
       </div>
     </div>
 
     <p v-if="errorMessage" class="error">{{ errorMessage }}</p>
+    <p v-if="successMessage" class="success">{{ successMessage }}</p>
 
-    <form @submit.prevent="handleSubmit">
-      <!-- PO Header card -->
+    <form @submit.prevent="handleSaveDraft">
       <FormHeader v-model="form" />
 
-      <!-- Open PR Lines card -->
-      <div class="card-panel" v-if="availableLines.length > 0">
-        <p class="form-section-title">Available PR Lines to Allocate</p>
-        <p class="help-text">Select requisitions and allocate quantities from available lines</p>
-        <LineAllocationTable
-          :lines="availableLines"
-          :allocations="form.lines"
-          @add-line="addLineAllocation"
-          @remove-line="removeLineAllocation"
-          @update-qty="updateAllocationQty"
-        />
-      </div>
+      <LineAllocationTable
+        :lines="availableLines"
+        :selected-line-ids="selectedLineIds"
+        :loading="isLoadingLines"
+        @toggle-line="toggleLineSelection"
+        @update-line-field="updateLineField"
+        @refresh-lines="loadOpenPrLines"
+      />
 
-      <!-- Summary card -->
       <div v-if="form.lines.length > 0" class="card-panel">
-        <p class="form-section-title">Allocation Summary</p>
-        <div class="summary-grid">
-          <div class="summary-item">
-            <span class="summary-label">Total Lines</span>
-            <span class="summary-value">{{ form.lines.length }}</span>
+        <div class="summary-bar">
+          <div>
+            <p class="summary-label">Selected Lines</p>
+            <p class="summary-lines">{{ form.lines.length }}</p>
           </div>
-          <div class="summary-item">
-            <span class="summary-label">Total Quantity</span>
-            <span class="summary-value">{{ totalAllocatedQty }}</span>
-          </div>
-          <div class="summary-item">
-            <span class="summary-label">Total Value (est.)</span>
-            <span class="summary-value">{{ formatCurrency(totalEstimatedValue) }}</span>
+          <div class="summary-total-wrap">
+            <p class="summary-label">Estimated Total</p>
+            <p class="summary-total">{{ formatCurrency(totalEstimatedValue) }}</p>
           </div>
         </div>
       </div>
 
-      <!-- Action buttons -->
       <div class="btn-group">
-        <RouterLink to="/purchase-orders" class="btn btn-outline">Cancel</RouterLink>
-        <button class="btn btn-primary" type="submit" :disabled="form.lines.length === 0">
-          Save As Draft
+        <button class="btn btn-secondary" type="submit" :disabled="form.lines.length === 0 || isSavingDraft || isSubmitting">
+          {{ isSavingDraft ? 'Saving...' : 'Save As Draft' }}
+        </button>
+        <button class="btn btn-primary" type="button" :disabled="form.lines.length === 0 || isSavingDraft || isSubmitting" @click="handleSubmitPo">
+          {{ isSubmitting ? 'Submitting...' : 'Submit PO' }}
         </button>
       </div>
     </form>
@@ -61,59 +55,36 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { RouterLink } from 'vue-router';
+import { api } from '../api.js';
 import FormHeader from './components/FormHeader.vue';
 import LineAllocationTable from './components/LineAllocationTable.vue';
 
-// Mock data - in real app, fetch from API
-const mockOpenLines = [
-  {
-    id: 'pr-line-001',
-    prId: 'pr-1',
-    prNumber: 'PR-2026-0001',
-    lineNo: 1,
-    itemCode: 'BRG-001',
-    itemName: 'Safety Helmet',
-    qtyRequested: 10,
-    qtyAllocated: 0,
-    uom: 'PCS',
-    estUnitPrice: 150000,
-    siteCode: 'WH-JKT',
-  },
-  {
-    id: 'pr-line-002',
-    prId: 'pr-1',
-    prNumber: 'PR-2026-0001',
-    lineNo: 2,
-    itemCode: 'BRG-002',
-    itemName: 'Safety Vest',
-    qtyRequested: 5,
-    qtyAllocated: 0,
-    uom: 'PCS',
-    estUnitPrice: 200000,
-    siteCode: 'WH-JKT',
-  },
-];
-
 const errorMessage = ref('');
+const successMessage = ref('');
+const isSavingDraft = ref(false);
+const isSubmitting = ref(false);
+const isLoadingLines = ref(false);
 
 const form = reactive({
   vendorName: '',
+  neededByDate: '',
+  currency: 'IDR',
+  paymentTerms: '',
+  notes: '',
   lines: [],
 });
 
-const availableLines = ref(mockOpenLines);
-
-const totalAllocatedQty = computed(() => {
-  return form.lines.reduce((sum, line) => sum + Number(line.qtyOrdered || 0), 0);
-});
+const availableLines = ref([]);
 
 const totalEstimatedValue = computed(() => {
   return form.lines.reduce((sum, line) => {
-    return sum + (Number(line.qtyOrdered || 0) * Number(line.unitPrice || 0));
+    return sum + Number(line.orderQty || 0) * Number(line.unitPrice || 0);
   }, 0);
 });
+
+const selectedLineIds = computed(() => form.lines.map((line) => line.id));
 
 function formatCurrency(value) {
   return new Intl.NumberFormat('id-ID', {
@@ -123,71 +94,207 @@ function formatCurrency(value) {
   }).format(value);
 }
 
-function addLineAllocation(prLine) {
-  // Check if line is already added
-  if (form.lines.some((l) => l.prLineId === prLine.id)) {
-    errorMessage.value = 'Line already allocated';
-    setTimeout(() => { errorMessage.value = ''; }, 3000);
+function toApiLine(line) {
+  return {
+    prLineId: line.id,
+    itemCode: line.itemCode,
+    itemName: line.itemName,
+    qtyOrdered: Number(line.orderQty),
+    unitPrice: Number(line.unitPrice || 0),
+    uom: line.uom,
+    siteCode: line.siteCode,
+    requiredDate: line.deliveryDate || line.requiredDate || null,
+  };
+}
+
+function normalizeApiLine(line) {
+  return {
+    id: line.id,
+    prNumber: line.prNumber,
+    lineNo: line.lineNo,
+    itemCode: line.itemCode,
+    itemName: line.itemName,
+    uom: line.uom,
+    qtyRequested: Number(line.qtyRequested),
+    qtyAllocated: Number(line.qtyAllocated),
+    orderQty: 0,
+    deliveryAddress: '',
+    deliveryDate: line.requiredDate ? String(line.requiredDate).slice(0, 10) : '',
+    unitPrice: Number(line.estUnitPrice || 0),
+    siteCode: line.siteCode,
+    requiredDate: line.requiredDate || null,
+  };
+}
+
+async function loadOpenPrLines() {
+  try {
+    isLoadingLines.value = true;
+    const response = await api.getOpenPrLinesForPoAllocation();
+    availableLines.value = (response.items || []).map(normalizeApiLine);
+
+    form.lines = form.lines
+      .map((selected) => availableLines.value.find((line) => line.id === selected.id))
+      .filter(Boolean)
+      .map((line) => ({ ...line }));
+  } catch (error) {
+    errorMessage.value = error.message || 'Failed to load open PR lines';
+  } finally {
+    isLoadingLines.value = false;
+  }
+}
+
+function getRemainingQty(line) {
+  return Number(line.qtyRequested) - Number(line.qtyAllocated);
+}
+
+function toggleLineSelection(lineId, checked) {
+  const sourceLine = availableLines.value.find((line) => line.id === lineId);
+  if (!sourceLine) {
     return;
   }
 
-  form.lines.push({
-    prLineId: prLine.id,
-    itemCode: prLine.itemCode,
-    itemName: prLine.itemName,
-    qtyOrdered: 0,
-    unitPrice: prLine.estUnitPrice,
-    uom: prLine.uom,
-    siteCode: prLine.siteCode,
-    requiredDate: '',
-  });
-}
-
-function removeLineAllocation(index) {
-  form.lines.splice(index, 1);
-}
-
-function updateAllocationQty(index, qty) {
-  const qtyNum = Number(qty);
-  const line = form.lines[index];
-  
-  // Find the source PR line to validate
-  const prLine = availableLines.value.find((l) => l.id === line.prLineId);
-  if (prLine && qtyNum > (prLine.qtyRequested - prLine.qtyAllocated)) {
-    errorMessage.value = `Quantity exceeds available amount (${prLine.qtyRequested - prLine.qtyAllocated})`;
-    setTimeout(() => { errorMessage.value = ''; }, 3000);
+  if (checked) {
+    if (!form.lines.some((line) => line.id === lineId)) {
+      form.lines.push({ ...sourceLine });
+    }
     return;
   }
 
-  form.lines[index].qtyOrdered = qtyNum;
+  form.lines = form.lines.filter((line) => line.id !== lineId);
+}
+
+function updateLineField(lineId, field, value) {
+  const target = availableLines.value.find((line) => line.id === lineId);
+  if (!target) {
+    return;
+  }
+
+  if (field === 'orderQty') {
+    const qty = Number(value);
+    const maxQty = getRemainingQty(target);
+    target.orderQty = qty;
+    if (qty > maxQty) {
+      errorMessage.value = `Order QTY for ${target.itemCode} exceeds remaining quantity (${maxQty})`;
+    } else {
+      errorMessage.value = '';
+    }
+  } else if (field === 'unitPrice') {
+    target.unitPrice = Number(value || 0);
+  } else {
+    target[field] = value;
+  }
+
+  const selected = form.lines.find((line) => line.id === lineId);
+  if (selected) {
+    Object.assign(selected, target);
+  }
 }
 
 function handleSubmit() {
   errorMessage.value = '';
 
-  // Validation
   if (!form.vendorName || !form.vendorName.trim()) {
     errorMessage.value = 'Vendor name is required';
     return;
   }
 
   if (form.lines.length === 0) {
-    errorMessage.value = 'At least one line must be allocated';
+    errorMessage.value = 'At least one line must be selected';
     return;
   }
 
-  // Validate all lines have quantities
-  if (form.lines.some((l) => !l.qtyOrdered || l.qtyOrdered <= 0)) {
-    errorMessage.value = 'All lines must have quantity greater than 0';
+  if (form.lines.some((line) => Number(line.orderQty) <= 0)) {
+    errorMessage.value = 'All selected lines must have Order QTY greater than 0';
     return;
   }
 
-  // TODO: Submit to API
-  console.log('Form submitted:', form);
+  if (form.lines.some((line) => Number(line.orderQty) > getRemainingQty(line))) {
+    errorMessage.value = 'Order quantity cannot exceed remaining quantity';
+    return;
+  }
+
+  return true;
 }
+
+async function createPurchaseOrderRecord() {
+  if (!handleSubmit()) {
+    return null;
+  }
+
+  const payload = {
+    vendorName: form.vendorName.trim(),
+    lines: form.lines.map(toApiLine),
+  };
+
+  return api.createPurchaseOrder(payload);
+}
+
+async function handleSaveDraft() {
+  errorMessage.value = '';
+  successMessage.value = '';
+
+  try {
+    isSavingDraft.value = true;
+    const created = await createPurchaseOrderRecord();
+    if (!created) {
+      return;
+    }
+    successMessage.value = `Purchase Order ${created.poNumber} saved as draft.`;
+    await loadOpenPrLines();
+  } catch (error) {
+    errorMessage.value = error.message;
+  } finally {
+    isSavingDraft.value = false;
+  }
+}
+
+async function handleSubmitPo() {
+  errorMessage.value = '';
+  successMessage.value = '';
+
+  try {
+    isSubmitting.value = true;
+    const created = await createPurchaseOrderRecord();
+    if (!created) {
+      return;
+    }
+    const submitted = await api.submitPurchaseOrder(created.id);
+    successMessage.value = `Purchase Order ${submitted.poNumber} submitted successfully.`;
+    await loadOpenPrLines();
+  } catch (error) {
+    errorMessage.value = error.message;
+  } finally {
+    isSubmitting.value = false;
+  }
+}
+
+onMounted(() => {
+  loadOpenPrLines();
+});
 </script>
 
 <style scoped>
+.topbar {
+  height: 60px;
+  display: flex;
+  align-items: center;
+  padding: 0 40px;
+  margin: -24px -24px 0 -24px;
+  background: #fff;
+  border-bottom: 1px solid var(--border);
+}
+
+.brand {
+  font-weight: 700;
+  color: #f93d8d;
+  font-size: 28px;
+  line-height: 1;
+}
+
+.page-header {
+  margin: 32px 0;
+}
+
 .page-header-left {
   display: flex;
   gap: 20px;
@@ -195,51 +302,51 @@ function handleSubmit() {
 }
 
 .back-btn {
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
   font-size: 24px;
-  color: var(--text);
+  color: #fff;
+  background: #f93d8d;
   text-decoration: none;
-  cursor: pointer;
-  transition: opacity 0.2s;
-}
-
-.back-btn:hover {
-  opacity: 0.6;
-}
-
-.help-text {
-  margin-top: 8px;
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
-.summary-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 20px;
-  margin-top: 16px;
+  place-items: center;
 }
 
-.summary-item {
-  padding: 16px;
-  background: var(--bg-alt);
-  border-radius: var(--radius-input);
+.card-panel {
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 24px;
+  margin-bottom: 16px;
+}
+
+.summary-bar {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  justify-content: space-between;
+  align-items: flex-end;
+}
+
+.summary-lines {
+  margin: 0;
+  font-size: 40px;
+  font-weight: 700;
 }
 
 .summary-label {
-  font-size: 12px;
+  margin: 0 0 8px;
+  font-size: 24px;
   color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  font-weight: 500;
 }
 
-.summary-value {
-  font-size: 24px;
-  font-weight: 600;
-  color: var(--text);
+.summary-total-wrap {
+  text-align: right;
+}
+
+.summary-total {
+  margin: 0;
+  font-size: 48px;
+  font-weight: 700;
 }
 
 .btn-group {
@@ -247,6 +354,24 @@ function handleSubmit() {
   gap: 12px;
   justify-content: flex-end;
   margin-top: 24px;
+}
+
+.btn {
+  border: 0;
+  border-radius: 999px;
+  padding: 12px 24px;
+  font-size: 24px;
+  cursor: pointer;
+}
+
+.btn-primary {
+  background: #f93d8d;
+  color: #fff;
+}
+
+.btn-secondary {
+  background: #f7b500;
+  color: #fff;
 }
 
 button:disabled {
@@ -257,8 +382,18 @@ button:disabled {
 .error {
   color: var(--error);
   margin-bottom: 16px;
-  padding: 12px;
+  padding: 12px 16px;
   background: rgba(220, 53, 69, 0.1);
   border-radius: var(--radius-input);
+  border-left: 4px solid var(--error);
+}
+
+.success {
+  color: var(--success);
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  background: rgba(40, 167, 69, 0.1);
+  border-radius: var(--radius-input);
+  border-left: 4px solid var(--success);
 }
 </style>
