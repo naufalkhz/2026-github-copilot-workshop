@@ -1,7 +1,7 @@
 # Purchase Order Create Page - Component Structure
 
 ## Overview
-Vue 3 Purchase Order (PO) Create page with reusable components for form management and line allocation. The page allows users to create POs by selecting available PR lines and allocating quantities to vendors.
+Vue 3 Purchase Order (PO) Create page with reusable components for form management and line allocation. The page allows users to create POs by selecting available PR lines and allocating quantities to vendors..
 
 ## Files Created
 
